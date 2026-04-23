@@ -1,0 +1,18 @@
+# Sample participants file. Format: user_id<TAB>display_name
+# Lines starting with # are ignored. Empty lines are ignored.
+1001	Alice
+1002	Bob
+1003	Charlie
+1004	Dave
+1005	Eve
+1006	Frank
+1007	Grace
+1008	Heidi
+1009	Ivan
+1010	Judy
+1011	Kevin
+1012	Laura
+1013	Mallory
+1014	Nina
+1015	Oscar
+1016	Peggy

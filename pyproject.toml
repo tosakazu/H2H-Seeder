@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "h2h-seeder"
+version = "0.1.0"
+description = "Serpentine + Simulated Annealing によるプール割当シーディング (直近H2Hを最小化)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "h2h-seeder contributors" }]
+keywords = ["tournament", "seeding", "simulated-annealing", "serpentine", "esports"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Developers",
+    "Topic :: Games/Entertainment",
+]
+dependencies = []
+
+[project.scripts]
+h2h-seeder = "src.seeder:main"
+h2h-ranking-merge = "src.ranking_merge:main"
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.setuptools.package-dir]
+"src" = "src"
