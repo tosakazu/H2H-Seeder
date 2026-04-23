@@ -217,6 +217,83 @@ class TestJaggedPoolsSA(unittest.TestCase):
         self.assertEqual([len(p) for p in final_pools], [len(p) for p in pools])
 
 
+class TestFirstSeedMovable(unittest.TestCase):
+    """--shift-constraint '1:N' (N >= 1) 指定で第 1 シードも swap 候補に含まれる。
+
+    デフォルト動作 (shift_constraints に 0 を指定しない) では従来どおり固定。
+    """
+
+    def setUp(self):
+        set_priority_pairs({})
+
+    def _build(self):
+        # 16 人 / 4 プール。第 1 シード (row 0) 全員が互いに H2H を持つ構造を作り、
+        # デフォルトでは動かないが shift=1 以上の制約を明示すれば動けるようにする。
+        uids = list(range(1, 17))
+        pools = serpentine_assignment(uids, 4)
+        slots = pools_to_slots(pools)
+        # row 0 = [1, 2, 3, 4] (各プールの第 1 シード)。これら全ペアに強い H2H を与える。
+        seed1_uids = [pool[0] for pool in pools]
+        h2h = {}
+        d = dt.date(2025, 1, 1)
+        for a, b in itertools.combinations(seed1_uids, 2):
+            h2h[(min(a, b), max(a, b))] = [d] * 5
+        return uids, pools, slots, h2h, seed1_uids
+
+    def test_default_behavior_first_seed_fixed(self):
+        """shift_constraints に 0 が無い場合、第 1 シードは固定 (既存動作の再確認)。"""
+        _, pools, slots, h2h, seed1_uids = self._build()
+        initial_first_seeds = [p[0] for p in pools]
+        final_slots, _ = simulated_anneal(
+            [row[:] for row in slots],
+            h2h, eval_raw_count,
+            iterations=2000, t_start=1.0, t_end=0.01, seed=1, verbose=False,
+            shift_constraints={1: 1},    # row 1 の制約のみ、row 0 の指定は無し
+        )
+        final_pools = slots_to_pools(final_slots)
+        # 第 1 シードは初期と同一のまま
+        self.assertEqual([p[0] for p in final_pools], initial_first_seeds)
+
+    def test_first_seed_movable_when_constraint_specified(self):
+        """--shift-constraint '1:N' を指定すると第 1 シードも動ける。"""
+        _, pools, slots, h2h, seed1_uids = self._build()
+        initial_seed1_pool = {pool[0]: p_idx for p_idx, pool in enumerate(pools)}
+        MAX_SHIFT = 3    # row 0 を最大 3 プール動かす許容
+        final_slots, _ = simulated_anneal(
+            [row[:] for row in slots],
+            h2h, eval_raw_count,
+            iterations=5000, t_start=1.0, t_end=0.01, seed=1, verbose=False,
+            shift_constraints={0: MAX_SHIFT},
+        )
+        final_pools = slots_to_pools(final_slots)
+        # shift 制約は超えていない
+        for p_idx, pool in enumerate(final_pools):
+            uid = pool[0]
+            init_p = initial_seed1_pool[uid]
+            shift = abs(p_idx - init_p)
+            self.assertLessEqual(
+                shift, MAX_SHIFT,
+                f"uid={uid} (seed 1) moved from pool {init_p} to {p_idx} "
+                f"(shift={shift} > {MAX_SHIFT})",
+            )
+        # row 0 の顔ぶれ (マルチセット) は不変 (swap のみ、欠落/増殖なし)
+        final_first_seeds = sorted(p[0] for p in final_pools)
+        self.assertEqual(final_first_seeds, sorted(seed1_uids))
+
+    def test_first_seed_shift_zero_keeps_fixed(self):
+        """--shift-constraint '1:0' を指定しても第 1 シードは動かない (max_shift=0 で固定と等価)。"""
+        _, pools, slots, h2h, _ = self._build()
+        initial_first_seeds = [p[0] for p in pools]
+        final_slots, _ = simulated_anneal(
+            [row[:] for row in slots],
+            h2h, eval_raw_count,
+            iterations=2000, t_start=1.0, t_end=0.01, seed=1, verbose=False,
+            shift_constraints={0: 0},    # row 0 を swap 候補に含めるが max_shift=0 → 事実上固定
+        )
+        final_pools = slots_to_pools(final_slots)
+        self.assertEqual([p[0] for p in final_pools], initial_first_seeds)
+
+
 class TestPriorityPair(unittest.TestCase):
     """priority_pair を与えたとき、該当ペアが分離されやすくなること。"""
 

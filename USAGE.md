@@ -9,6 +9,8 @@
 5. [ユースケース集](#5-ユースケース集)
 6. [トラブルシューティング](#6-トラブルシューティング)
 7. [スコープ外](#7-スコープ外)
+8. [第 1 シードの扱い](#8-第-1-シードの扱い)
+9. [大規模大会での本格運用例 (500 人 / 32 プール)](#9-大規模大会での本格運用例-500-人--32-プール)
 
 ---
 
@@ -63,7 +65,7 @@
 | `--seed INT` | 42 | 乱数シード (restart r では `seed + r`) |
 | `--max-penalty FLOAT` | 5.0 | `max_penalty × max(per-pair)` の min-max 項重み |
 | `--move-penalty FLOAT` | 0.1 | 1 プール移動あたりのペナルティ (0 で無効) |
-| `--shift-constraint "seed:max_shift"` | 無し | シード層別の最大移動幅 (繰り返し可) |
+| `--shift-constraint "seed:max_shift"` | 無し | シード層別の最大移動幅 (繰り返し可)。`"1:N"` (N >= 1) で第 1 シードも可動 (後述) |
 | `--priority-pair "uid_a,uid_b,mult"` | 無し | 強制分離ペア (繰り返し可) |
 | `--quiet` | false | 進捗出力を抑制 |
 
@@ -354,3 +356,100 @@ jq -c '. | select(.winner_id as $w | .loser_id as $l |
 - **参加者取得**: ランキングと参加者リストは外部から手で (あるいは別ツールで) 用意する
 
 本ツールは **入力 3 種 (ranking / participants / matches) → CSV 1 枚** の変換に特化した純粋関数として設計されている。他ツールとの連携はパイプで繋げるだけで済むようになっている。
+
+---
+
+## 8. 第 1 シードの扱い
+
+デフォルトでは **第 1 シード (`within_pool_seed=1`) は完全に固定** される。これは
+
+- 大会前に「各プールのトップシードは誰か」を告知済みのケースで整合性を壊さない
+- サーペンタイン配置の骨格 (上位層を均等に散らす) を維持する
+
+という 2 つの運用要請から来ている。
+
+一方、極端な H2H (各プールのトップシード同士が直近で何度も対戦している、など) の場合は、第 1 シードも動かせた方が良い結果になる。そのため **`--shift-constraint "1:N"` (N >= 1) を明示指定したときのみ**、第 1 シードも swap 候補に含めるようにしている。
+
+### 挙動まとめ
+
+| 指定 | 第 1 シードの扱い |
+|---|---|
+| `--shift-constraint` なし / `"1:"` を含まない | 完全固定 (デフォルト) |
+| `--shift-constraint "1:0"` | swap 候補には入るが max_shift=0 なので実質固定 |
+| `--shift-constraint "1:1"` | ±1 プールまで動ける |
+| `--shift-constraint "1:N"` (N >= 2) | ±N プールまで動ける |
+
+### 使用例
+
+```bash
+python3 -m src.seeder \
+    --participants p.txt --ranking r.jsonl --matches m.jsonl \
+    --pools 8 --eval-fn tiered \
+    --shift-constraint "1:1" \
+    --shift-constraint "2:2" \
+    --out seeding.csv
+```
+
+### 推奨
+
+**通常は第 1 シードは動かさない (`"1:N"` を指定しない) ほうが良い。** 事前告知との整合性や、「最上位シード同士を別プールに散らすのは運営の基本設計」という前提を崩すため、明確な理由 (特定ペアが構造上分離不可能、など) がある場合に限定的に使う。
+
+SA は「動かしても良いが動かさなくても同等のエネルギーになる」場合は `move_penalty` によって動かさない方を選ぶため、動かす動機 (H2H 削減) が強くなければ第 1 シードの初期配置は概ね維持される。
+
+---
+
+## 9. 大規模大会での本格運用例 (500 人 / 32 プール)
+
+500 人規模の大会で、過去 1 年の H2H を tiered 重みで最小化する例。
+上位シード層ほど移動を抑え、下位ほど自由に動かす典型パターン。
+
+### 想定ケース
+
+- 参加者 500 人、32 プール (各プール 15〜16 人)
+- 直近 4 ヶ月の再戦を避けたい + 特定ペア 2 組は強制分離
+- 上位シード (seed 1) は固定、seed 2 は最小限、seed 5 以降は自由
+
+### コマンド
+
+```bash
+python3 -m src.seeder \
+    --participants tournament_participants.txt \
+    --ranking final_ranking.jsonl \
+    --matches matches_1yr.jsonl \
+    --pools 32 \
+    --eval-fn tiered \
+    --eval-date 2026-04-16 \
+    --h2h-days 365 \
+    --iterations 1000000 \
+    --restarts 20 \
+    --t-start 5.0 --t-end 0.001 \
+    --max-penalty 10.0 \
+    --move-penalty 0.1 \
+    --shift-constraint "2:1" \
+    --shift-constraint "3:2" \
+    --shift-constraint "4:4" \
+    --shift-constraint "5:8" \
+    --shift-constraint "6:16" \
+    --priority-pair "<uid_a>,<uid_b>,20" \
+    --priority-pair "<uid_c>,<uid_d>,20" \
+    --out seeding.csv
+```
+
+### パラメータの意図
+
+- `--iterations 1000000 --restarts 20`: 大規模探索で局所解回避
+- `--t-start 5.0 --t-end 0.001`: 幾何冷却、広く探索してから収束
+- `--max-penalty 10.0`: 最悪プールのペア和を強く引き下げる
+- `--move-penalty 0.1`: 初期サーペンタインに近い配置を優先
+- `--shift-constraint "2:1" "3:2" "4:4" "5:8" "6:16"`: seed 層ごとに許容移動幅を指数的に緩める
+- `--priority-pair ... 20`: 特定の要注意ペア (例: 直近で複数回対戦) を強制分離 (通常 tiered 重みの 4 倍程度)
+
+### 期待される結果
+
+- 直近 60 日の再戦数: 初期 50〜60 → 最終 0〜2
+- 365 日以内の総ペア: 約 -85%
+- `priority_pair` に指定したペア: 確実に別プール
+
+### 第 1 シードも動かしたい場合
+
+デフォルトでは第 1 シード (`within_pool_seed=1`) は固定。動かすには `--shift-constraint "1:N"` (N >= 1) を指定する。例えば `--shift-constraint "1:1"` で第 1 シードも ±1 プール動ける。**運用上は固定推奨** (大会前告知との整合性のため)。詳細は [第 1 シードの扱い](#8-第-1-シードの扱い) を参照。

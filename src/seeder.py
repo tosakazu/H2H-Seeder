@@ -5,7 +5,8 @@
 Simulated Annealing により、同プールに近接過去の対戦相手が集まる度合い
 (H2Hペナルティ) を最小化するシード CSV を出力する。
 
-- 第一シード (within_pool_seed=1) は固定
+- 第一シード (within_pool_seed=1) はデフォルトで固定
+  (``--shift-constraint "1:N"`` (N >= 1) を明示指定すると swap 候補に含める)
 - スワップは同じ within_pool_seed 行内でのみ発生 (プール内順位を保存)
 - シフト制約 / move_penalty / priority_pair をサポート
 
@@ -399,8 +400,12 @@ def simulated_anneal(
             if uid is not None:
                 initial_pool_by_uid[uid] = p_idx
 
-    # スワップ対象行: row 0 (第一シード) は固定、row に 2人以上居る行のみ対象
-    swap_rows = [r for r in range(1, len(slots)) if sum(1 for u in slots[r] if u is not None) >= 2]
+    # スワップ対象行: row に 2 人以上居る行のみ対象。
+    # 第 1 シード (row 0) はデフォルトで固定。shift_constraints に明示指定があれば swap 候補に含める
+    # (例: --shift-constraint "1:1" → shift_constraints={0: 1} により row 0 も動く)。
+    swap_rows = [r for r in range(len(slots)) if sum(1 for u in slots[r] if u is not None) >= 2]
+    if 0 not in shift_constraints:
+        swap_rows = [r for r in swap_rows if r != 0]
     if not swap_rows:
         return slots, []
 
@@ -556,7 +561,10 @@ def build_argparser() -> argparse.ArgumentParser:
                     help="最悪プールの per-pair 最大値に掛ける min-max 項の係数 (デフォルト: 5.0)")
     ap.add_argument("--shift-constraint", action="append", default=[],
                     help="シード層ごとの最大プール移動量を 'within_pool_seed:max_shift' で指定。"
-                         "繰り返し可。例: '2:1' '3:2' '4:4'")
+                         "繰り返し可。例: '2:1' '3:2' '4:4'。"
+                         "第 1 シード (within_pool_seed=1) はデフォルトで固定だが、"
+                         "'1:N' (N >= 1) を明示指定すると swap 候補に含めて動かせる。"
+                         "'1:0' は従来通り固定と等価")
     ap.add_argument("--move-penalty", type=float, default=0.1,
                     help="1 プール移動あたりのペナルティ (デフォルト: 0.1)。"
                          "初期サーペンタインに近い解を優先したい場合に有効。0 で無効化")

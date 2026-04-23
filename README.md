@@ -7,7 +7,7 @@
 ## 特徴
 
 - **サーペンタイン (snake) 初期配置**: start.gg 等と同じ蛇行シードで公正な初期プールを構築
-- **within_pool_seed を保存したまま最適化**: 第一シードは完全固定、各プレイヤーの「プール内順位」は不変
+- **within_pool_seed を保存したまま最適化**: 第 1 シードはデフォルト固定 (必要なら `--shift-constraint "1:N"` で可動化可能)、各プレイヤーの「プール内順位」は不変
 - **シフト制約**: seed 2 は ±1 プール、seed 3 は ±2 プールまで、というようにシード層ごとに移動幅を制限可能
 - **tiered / recency / count 評価関数**: 古い試合の重みをどう下げるかを選べる (月単位の階段 or 指数減衰)
 - **priority_pair**: どうしても避けたいペアを強制分離
@@ -122,11 +122,14 @@ CSV (列: `pool, within_pool_seed, user_id, display, ranking_rank, initial_pool,
 
 ## アルゴリズム概要
 
-サーペンタイン配置で「global rank 1..K を Pool 1..K、K+1..2K を Pool K..1」と蛇行させ、同じ within_pool_seed 行内でのみスワップを許す SA で同プール H2H スコアを最小化する。エネルギー関数は `sum(pair_scores) + max_penalty × max_pair + move_penalty × total_moves`。pair_score は試合日からの経過日数で tiered に重み付け。第一シード (within_pool_seed=1) は完全固定。
+サーペンタイン配置で「global rank 1..K を Pool 1..K、K+1..2K を Pool K..1」と蛇行させ、同じ within_pool_seed 行内でのみスワップを許す SA で同プール H2H スコアを最小化する。エネルギー関数は `sum(pair_scores) + max_penalty × max_pair + move_penalty × total_moves`。pair_score は試合日からの経過日数で tiered に重み付け。第 1 シード (within_pool_seed=1) はデフォルトで固定 (必要に応じて `--shift-constraint "1:N"` で可動化可能。詳細は [USAGE.md §8](USAGE.md#8-第-1-シードの扱い) を参照)。
 
 詳細: [ALGORITHM.md](ALGORITHM.md) (数式、冷却スケジュール、不変量)
 
 詳細 CLI: [USAGE.md](USAGE.md) (全オプション、トラブルシューティング、ランキング統合ツール)
+
+- 大規模大会 (500 人 / 32 プール) での本格運用例は [USAGE.md §9](USAGE.md#9-大規模大会での本格運用例-500-人--32-プール)
+- 第 1 シード可動化オプションの運用指針は [USAGE.md §8](USAGE.md#8-第-1-シードの扱い)
 
 ## ライセンス
 
