@@ -22,8 +22,23 @@
 |---|---|
 | `--participants PATH` | 参加者 TSV (`user_id<TAB>display`) |
 | `--ranking PATH` | ランキング JSONL (`rank`, `user_id`, `display`…) |
-| `--pools INT` | プール数 K |
+| `--pools INT` | プール数 K (1 以上の整数)。典型値は後述 |
 | `--out PATH` | 出力 CSV パス |
+
+#### `--pools` の選び方 (典型値)
+
+| 規模 | 参加者の目安 | 推奨 `--pools` |
+|---|---|---|
+| 大規模 | 500 人+ | `32` |
+| 中規模 | 100〜200 人 | `16` |
+| 小規模 | 32〜60 人 | `8` |
+| 簡易 | 16〜32 人 | `4` |
+| 最小 | 8 人以下 | `2` |
+
+- `参加者数 / プール数` がプール内の層数 (= within_pool_seed の最大値) になる
+- `N % K != 0` の場合は末尾プールが 1 人少なくなる (不均等プールも対応)
+- `--pools 1` (全員 1 プール) や `--pools N` (1 人 1 プール) のようなエッジケースも動作するが、H2H 最適化の効果は乏しい
+- 実際の運用例: DELTA Open では 32 プール、西武撃 Open では 16 プールを使用
 
 ### H2H 関連
 
@@ -272,6 +287,26 @@ python3 -m src.seeder \
 ```
 
 `--matches` を省くと H2H 空、`--iterations 0` にするとほぼ SA がスキップされ初期配置がそのまま出る。
+
+### 5.6 プール数を変えて比較する
+
+典型的な大会規模別の `--pools` 指定例:
+
+```bash
+# 簡易 (16〜32 人)
+python3 -m src.seeder ... --pools 4 --iterations 5000 --restarts 2
+
+# 小規模 (32〜60 人)
+python3 -m src.seeder ... --pools 8 --iterations 10000 --restarts 3
+
+# 中規模 (100〜200 人)
+python3 -m src.seeder ... --pools 16 --iterations 50000 --restarts 5
+
+# 大規模 (500+ 人)
+python3 -m src.seeder ... --pools 32 --iterations 1000000 --restarts 20
+```
+
+`--pools 1` や `--pools = 参加者数` のような極端な値も受け付けるが、前者は全員が同プールなので H2H が減らせず、後者は 1 プール 1 人なので最適化対象がなく、いずれもほぼサーペンタインがそのまま出力される (警告が表示される場合あり)。
 
 ---
 

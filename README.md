@@ -102,6 +102,24 @@ python3 -m unittest discover -s tests
 
 CSV (列: `pool, within_pool_seed, user_id, display, ranking_rank, initial_pool, initial_pool_seed`)。`initial_*` は SA 前のサーペンタイン配置での位置 (移動量の確認用)。
 
+## プール数 (`--pools`) の選び方
+
+`--pools N` で「ブラケット数 = プール数」を指定する (必須・1 以上)。`参加者数 / プール数 ≒ 1 プールあたりの層数 (= within_pool_seed の最大値)` となる。
+
+| 大会規模 | 参加者の目安 | 推奨プール数 | 1 プールあたり人数 |
+|---|---|---|---|
+| 大規模 | 500 人+ | 32 | 15〜20 人 |
+| 中規模 | 100〜200 人 | 16 | 6〜12 人 |
+| 小規模 | 32〜60 人 | 8 | 4〜8 人 |
+| 簡易 | 16〜32 人 | 4 | 4〜8 人 |
+| 最小 | 8 人以下 | 2 | 4 人以下 |
+
+補足:
+
+- `N / K` が割り切れない場合は末尾プールが 1 人少なくなる (不均等プールも正しく処理される)
+- `--pools 1` (全員 1 プール) や `--pools = 参加者数` (1 人 1 プール) のような極端なケースも動作するが、H2H 最適化はほぼ無意味になる
+- プール数を増やすとプール内の層数 (within_pool_seed) が減り、SA の探索空間も狭まる
+
 ## アルゴリズム概要
 
 サーペンタイン配置で「global rank 1..K を Pool 1..K、K+1..2K を Pool K..1」と蛇行させ、同じ within_pool_seed 行内でのみスワップを許す SA で同プール H2H スコアを最小化する。エネルギー関数は `sum(pair_scores) + max_penalty × max_pair + move_penalty × total_moves`。pair_score は試合日からの経過日数で tiered に重み付け。第一シード (within_pool_seed=1) は完全固定。

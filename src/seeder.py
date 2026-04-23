@@ -33,17 +33,17 @@ from typing import Callable
 
 
 # ---------------------------------------------------------------------------
-# Input loading
+# 入力ファイル読み込み
 # ---------------------------------------------------------------------------
 def load_participants(path: Path) -> list[int]:
     """参加者ファイル (TSV) を読み込み、user_id のリストを返す。
 
-    フォーマット (TAB区切り, `#` 行頭コメント可):
+    フォーマット (TAB区切り、`#` 行頭コメント可):
         user_id<TAB>display_name
-        12345<TAB>Player A
-        67890<TAB>Player B
+        12345<TAB>プレイヤーA
+        67890<TAB>プレイヤーB
 
-    後方互換: 列数が3以上の場合は 2列目を user_id とする (seed_num<TAB>uid<TAB>display)。
+    後方互換: 列数が 3 以上の場合は 2 列目を user_id とする (seed_num<TAB>uid<TAB>display)。
     """
     uids: list[int] = []
     seen: set[int] = set()
@@ -108,7 +108,7 @@ def rank_participants(participants: list[int], ranking: dict[int, dict]) -> list
 
 
 # ---------------------------------------------------------------------------
-# H2H data loading (generic JSONL)
+# H2H データ読み込み (汎用 JSONL)
 # ---------------------------------------------------------------------------
 def load_matches(
     path: Path,
@@ -171,16 +171,27 @@ def load_matches(
 
 
 # ---------------------------------------------------------------------------
-# Serpentine seeding
+# サーペンタイン (snake) シーディング
 # ---------------------------------------------------------------------------
 def serpentine_assignment(ordered_uids: list[int], num_pools: int) -> list[list[int]]:
     """サーペンタイン (snake) 配置。
 
-    global rank 1..K → Pool 0..K-1; K+1..2K → Pool K-1..0; 以降交互に。
+    global rank 1..K を Pool 0..K-1、K+1..2K を Pool K-1..0、と交互に配置する。
+
+    Args:
+        ordered_uids: ランキング順に並んだ user_id のリスト。
+        num_pools: プール数 K (1 以上)。
 
     Returns:
         pools[pool_idx] = [uid_at_seed_1, uid_at_seed_2, ...]
+
+    Raises:
+        ValueError: num_pools が 1 未満の場合。
     """
+    if num_pools < 1:
+        raise ValueError(
+            f"プール数 (num_pools) は 1 以上を指定してください (受け取った値: {num_pools})"
+        )
     pools: list[list[int]] = [[] for _ in range(num_pools)]
     for idx, uid in enumerate(ordered_uids):
         layer = idx // num_pools    # 0, 1, 2, ...
@@ -215,7 +226,7 @@ def slots_to_pools(slots: list[list[int | None]]) -> list[list[int]]:
 
 
 # ---------------------------------------------------------------------------
-# Evaluation functions (pluggable)
+# 評価関数 (差し替え可能)
 # ---------------------------------------------------------------------------
 DateList = list[dt.date]
 EvalFn = Callable[[DateList], float]
@@ -289,7 +300,7 @@ def make_eval_tiered(
 
 
 # ---------------------------------------------------------------------------
-# Energy
+# エネルギー関数
 # ---------------------------------------------------------------------------
 # priority_pair で boost したペアのマルチプライヤ ({(min_uid, max_uid): multiplier})
 _PAIR_MULTIPLIERS: dict[tuple[int, int], float] = {}
@@ -305,7 +316,7 @@ def pool_pair_scores(pool: list[int], h2h: dict, eval_fn: EvalFn) -> list[float]
     """単一プールの非ゼロ per-pair スコア列。
 
     _PAIR_MULTIPLIERS に登録されたペアには multiplier を乗じる。
-    過去H2Hが無くとも priority_pair に含まれるペアは、multiplier を合成スコアとして加える。
+    過去 H2H が無くとも priority_pair に含まれるペアは、multiplier を合成スコアとして加える。
     """
     scores: list[float] = []
     for a, b in itertools.combinations(pool, 2):
@@ -330,7 +341,7 @@ def pool_stats(pool: list[int], h2h: dict, eval_fn: EvalFn) -> tuple[float, floa
 
 
 def pool_energy(pool: list[int], h2h: dict, eval_fn: EvalFn) -> float:
-    """Legacy/テスト用: プール毎の sum のみ。"""
+    """レガシー/テスト用: プール毎の sum のみを返す。"""
     return pool_stats(pool, h2h, eval_fn)[0]
 
 
@@ -353,7 +364,7 @@ def total_energy(
 
 
 # ---------------------------------------------------------------------------
-# Simulated annealing
+# Simulated Annealing (SA)
 # ---------------------------------------------------------------------------
 def simulated_anneal(
     slots: list[list[int | None]],
@@ -505,41 +516,56 @@ def build_argparser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--participants", required=True,
-                    help="参加者 TSV (user_id<TAB>display)")
+                    help="参加者 TSV ファイル (user_id<TAB>display の形式)")
     ap.add_argument("--ranking", required=True,
-                    help="ランキング JSONL (rank, user_id, display, ...)")
+                    help="ランキング JSONL ファイル (必須キー: rank, user_id。任意: display など)")
     ap.add_argument("--matches", default=None,
-                    help="試合履歴 JSONL (winner_id, loser_id, timestamp). 省略時はH2H無しで純サーペンタイン出力")
-    ap.add_argument("--pools", type=int, required=True)
+                    help="試合履歴 JSONL ファイル (winner_id, loser_id, timestamp または date)。"
+                         "省略時は H2H 情報無しの純サーペンタイン配置を出力する")
+    ap.add_argument("--pools", type=int, required=True,
+                    help="プール数 (ブラケット数)。1 以上の整数を指定。"
+                         "典型値: 大規模大会=32、中規模=16、小規模=8、簡易=4。"
+                         "参加者数 / プール数 がプールあたりの層数 (within_pool_seed の最大値) になる。"
+                         "N がプール数で割り切れない場合は末尾プールが 1 人少なくなる (不均等プール対応)")
     ap.add_argument("--h2h-days", type=int, default=180,
-                    help="H2H 評価期間 (日)。eval_date からこの日数遡った範囲の試合のみ採用")
+                    help="H2H 評価期間 (日数)。eval_date からこの日数遡った範囲の試合のみ集計する (デフォルト: 180)")
     ap.add_argument("--eval-date", default=None,
-                    help="YYYY-MM-DD。省略時は現在日")
-    ap.add_argument("--iterations", type=int, default=50000)
-    ap.add_argument("--t-start", type=float, default=2.0)
-    ap.add_argument("--t-end", type=float, default=0.01)
-    ap.add_argument("--seed", type=int, default=42)
+                    help="H2H 窓の基準日 (YYYY-MM-DD 形式)。省略時は実行時の今日")
+    ap.add_argument("--iterations", type=int, default=50000,
+                    help="SA の 1 restart あたりの反復回数 (デフォルト: 50000)。"
+                         "大規模 (500 人以上) は 1_000_000 程度を推奨")
+    ap.add_argument("--t-start", type=float, default=2.0,
+                    help="SA の初期温度 (デフォルト: 2.0)。高いほど序盤に悪化スワップを許容しやすい")
+    ap.add_argument("--t-end", type=float, default=0.01,
+                    help="SA の終了温度 (デフォルト: 0.01)。小さいほど終盤で貪欲に収束")
+    ap.add_argument("--seed", type=int, default=42,
+                    help="乱数シード (デフォルト: 42)。restart r 回目では seed + r が使われる")
     ap.add_argument("--restarts", type=int, default=1,
-                    help="SA の独立再スタート回数。全回中ベストを採用")
+                    help="SA を独立に再実行する回数 (デフォルト: 1)。全試行中のベストを採用")
     ap.add_argument("--eval-fn", default="count_plus_recent",
                     choices=["count", "recency", "count_plus_recent", "tiered"],
-                    help="per-pair スコア関数")
+                    help="per-pair スコア関数。count=素の試合数、"
+                         "recency=半減期方式、count_plus_recent=直近ブースト、tiered=段階重み")
     ap.add_argument("--half-life-days", type=float, default=60.0,
-                    help="(recency) 半減期 (日)")
+                    help="(recency 専用) 半減期の日数 (デフォルト: 60)")
     ap.add_argument("--recent-days", type=int, default=30,
-                    help="(count_plus_recent) 直近扱いの閾値 (日)")
+                    help="(count_plus_recent 専用) 直近扱いする日数の閾値 (デフォルト: 30)")
     ap.add_argument("--recent-multiplier", type=float, default=4.0,
-                    help="(count_plus_recent) 直近試合の追加重み")
+                    help="(count_plus_recent 専用) 直近試合に加算する追加重み (デフォルト: 4.0)")
     ap.add_argument("--max-penalty", type=float, default=5.0,
-                    help="max per-pair に対するペナルティ係数 (min-max項)")
+                    help="最悪プールの per-pair 最大値に掛ける min-max 項の係数 (デフォルト: 5.0)")
     ap.add_argument("--shift-constraint", action="append", default=[],
-                    help="シフト制約 'within_pool_seed:max_shift'。繰り返し可。例: '2:2'")
+                    help="シード層ごとの最大プール移動量を 'within_pool_seed:max_shift' で指定。"
+                         "繰り返し可。例: '2:1' '3:2' '4:4'")
     ap.add_argument("--move-penalty", type=float, default=0.1,
-                    help="1プール移動あたりのペナルティ。初期配置への保守性を効かせる。0で無効")
+                    help="1 プール移動あたりのペナルティ (デフォルト: 0.1)。"
+                         "初期サーペンタインに近い解を優先したい場合に有効。0 で無効化")
     ap.add_argument("--priority-pair", action="append", default=[],
-                    help="強制分離ペア 'uid_a,uid_b,multiplier'。繰り返し可。例: '100,200,10'")
-    ap.add_argument("--quiet", action="store_true", help="進捗出力を抑制")
-    ap.add_argument("--out", required=True, help="出力 CSV パス")
+                    help="強制分離ペアを 'uid_a,uid_b,multiplier' で指定。繰り返し可。例: '100,200,10'")
+    ap.add_argument("--quiet", action="store_true",
+                    help="進捗ログを抑制する")
+    ap.add_argument("--out", required=True,
+                    help="出力 CSV ファイルのパス")
     return ap
 
 
@@ -576,6 +602,11 @@ def _write_seeding_csv(
 
 
 def run(args: argparse.Namespace) -> None:
+    if args.pools < 1:
+        raise SystemExit(
+            f"エラー: --pools は 1 以上の整数を指定してください (指定値: {args.pools})"
+        )
+
     eval_date = (
         dt.datetime.fromisoformat(args.eval_date)
         if args.eval_date else dt.datetime.now()
@@ -587,8 +618,11 @@ def run(args: argparse.Namespace) -> None:
     ordered = rank_participants(participants, ranking)
     unranked = [u for u in participants if u not in ranking]
     if verbose:
-        print(f"Participants: {len(participants)} ({len(unranked)} unranked)")
-        print(f"Pools: {args.pools}")
+        print(f"参加者数: {len(participants)} 人 (うち unranked {len(unranked)} 人)")
+        print(f"プール数: {args.pools}")
+        if args.pools > len(participants):
+            print(f"  注意: プール数 ({args.pools}) が参加者数 ({len(participants)}) を超えています。"
+                  f"空プールが生じます")
 
     pools = serpentine_assignment(ordered, args.pools)
     slots = pools_to_slots(pools)
@@ -601,7 +635,7 @@ def run(args: argparse.Namespace) -> None:
     matchup_count = sum(len(v) for v in h2h.values())
     pair_count = sum(1 for v in h2h.values() if v)
     if verbose:
-        print(f"H2H (last {args.h2h_days}d): {pair_count} pairs, {matchup_count} matches")
+        print(f"H2H (直近 {args.h2h_days} 日): {pair_count} ペア / {matchup_count} 試合")
 
     if args.eval_fn == "count":
         eval_fn = eval_raw_count
@@ -620,27 +654,27 @@ def run(args: argparse.Namespace) -> None:
     for spec in args.priority_pair:
         parts = spec.split(",")
         if len(parts) != 3:
-            print(f"[priority-pair] invalid '{spec}'")
+            print(f"[priority-pair] 形式が不正です: '{spec}' ('uid_a,uid_b,multiplier' を期待)")
             continue
         a, b, mult = int(parts[0]), int(parts[1]), float(parts[2])
         _PAIR_MULTIPLIERS[(min(a, b), max(a, b))] = mult
     if _PAIR_MULTIPLIERS and verbose:
-        print(f"Priority pair boosts: {_PAIR_MULTIPLIERS}")
+        print(f"強制分離ペア: {_PAIR_MULTIPLIERS}")
 
     shift_constraints: dict[int, int] = {}
     for spec in args.shift_constraint:
         if ":" not in spec:
-            print(f"[shift-constraint] invalid '{spec}' (expected 'seed:max_shift')")
+            print(f"[shift-constraint] 形式が不正です: '{spec}' ('seed:max_shift' を期待)")
             continue
         s, m = spec.split(":", 1)
         row_idx = int(s) - 1    # 1-based within_pool_seed → 0-based row
         shift_constraints[row_idx] = int(m)
     if shift_constraints and verbose:
-        print(f"Shift constraints (row_idx -> max_shift): {shift_constraints}")
+        print(f"シフト制約 (row_idx -> max_shift): {shift_constraints}")
 
     initial_e = total_energy(pools, h2h, eval_fn, max_penalty=args.max_penalty)
     if verbose:
-        print(f"Initial energy: {initial_e:.2f} (max_penalty={args.max_penalty}, "
+        print(f"初期エネルギー: {initial_e:.2f} (max_penalty={args.max_penalty}, "
               f"eval_fn={args.eval_fn})")
 
     initial_pos = {uid: (pi, wi) for pi, pool in enumerate(pools) for wi, uid in enumerate(pool)}
@@ -676,8 +710,8 @@ def run(args: argparse.Namespace) -> None:
         run_pools = slots_to_pools(run_slots)
         run_e = total_energy(run_pools, h2h, eval_fn, max_penalty=args.max_penalty)
         if verbose:
-            print(f"  run {r + 1} final: E={run_e:.2f}  "
-                  f"(global best so far: E={global_best_e[0]:.2f})")
+            print(f"  run {r + 1} 終了: E={run_e:.2f}  "
+                  f"(ここまでのグローバルベスト: E={global_best_e[0]:.2f})")
         if run_e < best_e:
             best_e = run_e
             best_slots = run_slots
@@ -688,16 +722,16 @@ def run(args: argparse.Namespace) -> None:
     final_e = total_energy(final_pools, h2h, eval_fn, max_penalty=args.max_penalty)
     if verbose:
         reduction_pct = (1 - final_e / max(initial_e, 1e-9)) * 100
-        print(f"\nBest energy:   {final_e:.2f}  "
-              f"(reduction: {initial_e - final_e:.2f}, {reduction_pct:.1f}%)")
+        print(f"\nベストエネルギー: {final_e:.2f}  "
+              f"(削減量: {initial_e - final_e:.2f}、{reduction_pct:.1f}%)")
 
     _write_seeding_csv(out_path, final_slots, initial_pos, ranking)
     if verbose:
-        print(f"Wrote {out_path}")
+        print(f"CSV 出力: {out_path}")
 
     if verbose and h2h:
         print()
-        print("Intra-pool matchups remaining:")
+        print("同プール内に残った H2H ペア:")
         remaining = []
         for pi, pool in enumerate(final_pools):
             for a, b in itertools.combinations(pool, 2):
@@ -707,7 +741,7 @@ def run(args: argparse.Namespace) -> None:
         remaining.sort(key=lambda x: -x[1])
         for pi, n, a, b in remaining[:15]:
             print(f"  Pool {pi}: {_display(a, ranking)} vs {_display(b, ranking)} "
-                  f"({n} matches in last {args.h2h_days}d)")
+                  f"(直近 {args.h2h_days} 日で {n} 試合)")
 
 
 def main(argv: list[str] | None = None) -> None:

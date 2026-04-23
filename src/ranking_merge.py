@@ -35,14 +35,18 @@ def build_argparser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--input", action="append", required=True,
-                    help="ランキング JSONL (繰り返し可)")
-    ap.add_argument("--out", required=True)
+                    help="統合したいランキング JSONL ファイル (繰り返し指定可)")
+    ap.add_argument("--out", required=True,
+                    help="統合結果の出力先 JSONL パス")
     ap.add_argument("--require-all", action="store_true",
-                    help="全入力に存在するプレイヤーのみ採用 (デフォルト: いずれかに存在すれば採用)")
+                    help="全入力ソースに存在するプレイヤーのみ採用する "
+                         "(デフォルトはいずれかに存在すれば採用)")
     ap.add_argument("--filter-to-participants", default=None,
-                    help="参加者 TSV (user_id<TAB>display)。指定時は該当プレイヤーのみ抽出し rank を 1..N に振り直す")
+                    help="参加者 TSV (user_id<TAB>display) のパス。"
+                         "指定時は該当プレイヤーのみ抽出し rank を 1..N に振り直す")
     ap.add_argument("--override", action="append", default=[],
-                    help="手動 rank 再配置 'name=target_rank' (display との部分一致)。繰り返し可")
+                    help="手動で rank を再配置する指定 'name=target_rank' (display との部分一致)。"
+                         "繰り返し指定可")
     return ap
 
 
@@ -51,7 +55,7 @@ def run(args: argparse.Namespace) -> None:
     for p in args.input:
         path = Path(p)
         src = load_ranking(path)
-        print(f"Loaded {path.name}: {len(src)} players")
+        print(f"読み込み: {path.name} ({len(src)} 人)")
         sources.append(src)
 
     if args.require_all:
@@ -116,21 +120,21 @@ def run(args: argparse.Namespace) -> None:
             if uid not in ranked_uids:
                 rows.append((uid, display, float(10 ** 9), [max_rank + 1, max_rank + 1], 0))
                 unranked_added += 1
-        print(f"Filtered to participants: {before} -> "
-              f"{len(rows) - unranked_added} ranked + {unranked_added} unranked = {len(rows)}")
+        print(f"参加者で絞り込み: {before} -> "
+              f"ランク付き {len(rows) - unranked_added} + unranked {unranked_added} = {len(rows)} 人")
 
     # 手動 override の解釈
     override_uids: dict[int, int] = {}
     for spec in args.override:
         if "=" not in spec:
-            print(f"[override] skipping malformed '{spec}'")
+            print(f"[override] 形式が不正なのでスキップ: '{spec}'")
             continue
         name, rank_s = spec.rsplit("=", 1)
         name = name.strip()
         try:
             target_rank = int(rank_s.strip())
         except ValueError:
-            print(f"[override] invalid rank in '{spec}'")
+            print(f"[override] rank が数値ではありません: '{spec}'")
             continue
         match = None
         for uid, display, *_ in rows:
@@ -138,7 +142,7 @@ def run(args: argparse.Namespace) -> None:
                 match = uid
                 break
         if match is None:
-            print(f"[override] NO MATCH for '{name}'")
+            print(f"[override] '{name}' に一致するプレイヤーが見つかりませんでした")
             continue
         override_uids[match] = target_rank
         print(f"[override] '{name}' (uid={match}) -> rank {target_rank}")
@@ -167,7 +171,7 @@ def run(args: argparse.Namespace) -> None:
             if uid in override_uids:
                 rec["manual_override"] = override_uids[uid]
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    print(f"Wrote {len(rows)} players to {out_path}")
+    print(f"出力完了: {len(rows)} 人を {out_path} に書き出しました")
 
 
 def main(argv: list[str] | None = None) -> None:

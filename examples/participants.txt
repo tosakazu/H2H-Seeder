@@ -1,5 +1,5 @@
-# Sample participants file. Format: user_id<TAB>display_name
-# Lines starting with # are ignored. Empty lines are ignored.
+# 参加者サンプルファイル。フォーマット: user_id<TAB>display_name
+# `#` 始まりの行と空行は無視されます。
 1001	Alice
 1002	Bob
 1003	Charlie
