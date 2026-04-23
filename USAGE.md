@@ -11,6 +11,7 @@
 7. [スコープ外](#7-スコープ外)
 8. [第 1 シードの扱い](#8-第-1-シードの扱い)
 9. [大規模大会での本格運用例 (500 人 / 32 プール)](#9-大規模大会での本格運用例-500-人--32-プール)
+10. [並列実行による高速化](#10-並列実行による高速化)
 
 ---
 
@@ -453,3 +454,115 @@ python3 -m src.seeder \
 ### 第 1 シードも動かしたい場合
 
 デフォルトでは第 1 シード (`within_pool_seed=1`) は固定。動かすには `--shift-constraint "1:N"` (N >= 1) を指定する。例えば `--shift-constraint "1:1"` で第 1 シードも ±1 プール動ける。**運用上は固定推奨** (大会前告知との整合性のため)。詳細は [第 1 シードの扱い](#8-第-1-シードの扱い) を参照。
+
+---
+
+## 10. 並列実行による高速化
+
+多点スタート焼きなまし ([ALGORITHM.md §6.4](ALGORITHM.md#64-多点スタート焼きなまし-multi-start-simulated-annealing)) の各 restart は独立な乱数 seed を使うので **完全に並列化可能**。DELTA Open (500 人 / 32 プール、1M iterations × 20 restarts) では 16 並列で実行時間を ~30 分に短縮した。
+
+`--seed` で乱数を明示指定して、外部シェル (GNU parallel / xargs / shell script) から別プロセスとして `--restarts 1` で N 個走らせる構成が最もシンプル。シーダー本体の並列化オプションは提供していないが、プロセスレベルで十分に並列化できる。
+
+### アプローチ A: GNU parallel
+
+```bash
+seq 1 20 | parallel -j 8 '
+  python3 -m src.seeder \
+    --participants participants.txt \
+    --ranking ranking.jsonl \
+    --matches matches.jsonl \
+    --pools 32 --eval-fn tiered \
+    --eval-date 2026-04-16 \
+    --iterations 1000000 --restarts 1 \
+    --seed {} \
+    --t-start 5.0 --t-end 0.001 \
+    --max-penalty 10.0 --move-penalty 0.1 \
+    --shift-constraint "2:1" --shift-constraint "3:2" \
+    --shift-constraint "4:4" --shift-constraint "5:8" \
+    --out seeding_seed{}.csv \
+    > seeding_seed{}.log 2>&1
+'
+```
+
+20 個の seed を `-j 8` で 8 プロセス同時に実行。出力ファイル名に seed を含めて衝突回避。進捗ログ (seeder は stdout に出す) を seed 別ファイルに保存しておくと、後工程でベスト run を特定しやすい (`> file 2>&1` で stdout + stderr を両方捕捉)。
+
+### アプローチ B: xargs
+
+```bash
+seq 1 20 | xargs -P 8 -I {} bash -c '
+  python3 -m src.seeder \
+    --participants participants.txt --ranking ranking.jsonl \
+    --matches matches.jsonl --pools 32 --eval-fn tiered \
+    --iterations 1000000 --restarts 1 --seed {} \
+    --t-start 5.0 --t-end 0.001 \
+    --max-penalty 10.0 --move-penalty 0.1 \
+    --out seeding_seed{}.csv > seeding_seed{}.log 2>&1
+'
+```
+
+GNU parallel が入っていない環境向け。`xargs -P N` で同時実行数 N を指定。
+
+### アプローチ C: シェルスクリプト (同期バッチ)
+
+```bash
+#!/bin/bash
+BATCH=8
+for seed in $(seq 1 20); do
+    python3 -m src.seeder \
+        --participants participants.txt --ranking ranking.jsonl \
+        --matches matches.jsonl --pools 32 \
+        --iterations 1000000 --restarts 1 --seed $seed \
+        --out seeding_seed$seed.csv > seeding_seed$seed.log 2>&1 &
+    if (( seed % BATCH == 0 )); then
+        wait  # 8 個同時起動したら全部終わるまで待つ
+    fi
+done
+wait  # 残りを待つ
+```
+
+`&` で非同期起動、`BATCH` 個ごとに `wait` で同期を取る方式。GNU parallel / xargs が使えない最小環境でも動く。
+
+### 最良解の選択
+
+並列実行後、N 個の CSV から最良 (energy 最小) を選ぶ:
+
+```bash
+# 各 run のログに "ベストエネルギー: X" が出るので grep で拾う
+best_seed=""
+best_e=""
+for f in seeding_seed*.log; do
+    seed=$(echo $f | sed 's/.*seed//;s/.log//')
+    e=$(grep "ベストエネルギー:" $f | tail -1 | awk '{print $2}')
+    if [[ -z "$best_e" ]] || (( $(echo "$e < $best_e" | bc -l) )); then
+        best_e=$e
+        best_seed=$seed
+    fi
+done
+echo "Best: seed=$best_seed, energy=$best_e"
+cp seeding_seed${best_seed}.csv seeding_final.csv
+```
+
+各 CSV は atomic write で出力されているので、途中で止まった run の CSV も「そこまでの最良解」として有効 (ただし早期終了した run のエネルギーは他より悪いはずなので、上記ログベースの選択で自然に除外される)。
+
+### DELTA 本番での運用
+
+実績値:
+
+- `--iterations 1000000 --restarts 20` (合計 2000 万イテレーション) の大規模探索を **16 並列** で実行
+- CPU コア 16 個で通算 ~30 分 (sequential なら ~8 時間)
+- best 更新のたびに CSV を atomic write (tmp → rename) していたため、途中経過の保全と異常終了からの復旧が両立
+- 最終的に energy 最小の CSV を採用 → start.gg にアップロード
+
+### 並列化の利点と注意
+
+利点:
+
+- **線形スケーリング**: 各 restart は完全に独立なのでロック競合なし。CPU コア数ぶん速くなる
+- **探索多様性**: sequential な 20 restart と並列な 20 restart は (seed 系列が同じなら) 探索する解空間が同一なので品質は変わらない
+- **フェイルソフト**: 1 プロセスが落ちても他の run は生き残る
+
+注意点:
+
+- 各 run が `--iterations 1000000` で数百 MB 以上のメモリを使う場合があるので、`-j N` の N はマシンの物理 RAM と CPU コア数を考慮して決める
+- 出力ファイル名 (`--out`) は必ず seed ごとにユニークにする。同名への並行書き込みは atomic write でも race condition を招く
+- 進捗ログ (seeder は stdout に出す) は混在すると読めないので、必ず `> seeding_seed$seed.log 2>&1` で seed 別ファイルに分離する

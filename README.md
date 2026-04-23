@@ -12,6 +12,8 @@
 - **tiered / recency / count 評価関数**: 古い試合の重みをどう下げるかを選べる (月単位の階段 or 指数減衰)
 - **priority_pair**: どうしても避けたいペアを強制分離
 - **move_penalty**: 不必要な移動を抑え、初期サーペンタインに近い解を優先
+- **多点スタート SA (`--restarts N`)**: 独立な乱数 seed で N 回走らせ全試行中のベストを採用。単発より高確率で大域最適に近い解へ到達 (詳細: [ALGORITHM.md §6.4](ALGORITHM.md#64-多点スタート焼きなまし-multi-start-simulated-annealing))
+- **並列実行対応**: 各 restart は完全に独立なので GNU parallel / xargs / shell で別プロセスとして並列化可能。DELTA Open では 20 restarts × 16 並列で ~30 分 (詳細: [USAGE.md §10](USAGE.md#10-並列実行による高速化))
 - **restarts + atomic CSV write**: 複数シードで探索、ベスト更新のたびに CSV を tmp → rename で安全に上書き
 
 ## インストール
@@ -130,6 +132,7 @@ CSV (列: `pool, within_pool_seed, user_id, display, ranking_rank, initial_pool,
 
 - 大規模大会 (500 人 / 32 プール) での本格運用例は [USAGE.md §9](USAGE.md#9-大規模大会での本格運用例-500-人--32-プール)
 - 第 1 シード可動化オプションの運用指針は [USAGE.md §8](USAGE.md#8-第-1-シードの扱い)
+- 並列実行 (GNU parallel / xargs / shell script) による大規模探索の高速化手順は [USAGE.md §10](USAGE.md#10-並列実行による高速化)
 
 ## ライセンス
 
